@@ -1,0 +1,96 @@
+#include <Wire.h> 
+#include <LiquidCrystal_I2C.h>
+
+// --- USER SETTINGS ---
+const float SENSOR_DISTANCE_CM = 15.0; // Distance between your 2 IR sensors
+const float SPEED_LIMIT_KMPH = 40.0;   // Threshold for the buzzer alarm
+
+// --- PIN MAPPING ---
+const int IR_START = 35; 
+const int IR_END   = 34;
+const int BUZZER   = 13;
+
+// --- GLOBAL VARIABLES ---
+volatile unsigned long startTime = 0;
+volatile unsigned long endTime = 0;
+volatile bool triggered = false;
+
+// Set LCD address to 0x27 for a 16 chars and 2 line display
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// Interrupt Service Routines (ISRs)
+void IRAM_ATTR startTimer() {
+  if (startTime == 0) { 
+    startTime = micros(); 
+  }
+}
+
+void IRAM_ATTR endTimer() {
+  if (startTime != 0 && endTime == 0) {
+    endTime = micros();
+    triggered = true;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  
+  pinMode(IR_START, INPUT);
+  pinMode(IR_END, INPUT);
+  pinMode(BUZZER, OUTPUT);
+  
+  // IR sensors usually output LOW (0) when they detect an object
+  attachInterrupt(digitalPinToInterrupt(IR_START), startTimer, FALLING);
+  attachInterrupt(digitalPinToInterrupt(IR_END), endTimer, FALLING);
+
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("ESP32 SPEED TRAP");
+  lcd.setCursor(0, 1);
+  lcd.print("SYSTEM READY...");
+  delay(2000);
+  lcd.clear();
+}
+
+void loop() {
+  if (triggered) {
+    // Calculate time elapsed in seconds
+    float travelTimeSeconds = (endTime - startTime) / 1000000.0;
+    
+    // Calculate Speed: Speed = Distance / Time
+    float speedMps = (SENSOR_DISTANCE_CM / 100.0) / travelTimeSeconds;
+    float speedKmph = speedMps * 3.6;
+
+    // Output to Serial Monitor
+    Serial.print("Time (s): "); Serial.println(travelTimeSeconds, 4);
+    Serial.print("Speed (km/h): "); Serial.println(speedKmph);
+
+    // Update LCD
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Speed: ");
+    lcd.print(speedKmph, 1);
+    lcd.print(" km/h");
+
+    // Over-speed Check
+    if (speedKmph > SPEED_LIMIT_KMPH) {
+      lcd.setCursor(0, 1);
+      lcd.print("!!! SPEEDING !!!");
+      digitalWrite(BUZZER, HIGH);
+      delay(500);
+      digitalWrite(BUZZER, LOW);
+    } else {
+      lcd.setCursor(0, 1);
+      lcd.print("Safe Speed");
+    }
+
+    // Reset for next car
+    delay(3000); 
+    startTime = 0;
+    endTime = 0;
+    triggered = false;
+    lcd.clear();
+    lcd.print("System Ready...");
+  }
+}
